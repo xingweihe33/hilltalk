@@ -1,0 +1,844 @@
+openapi: 3.0.3
+info:
+  title: hilltalk API
+  version: 1.1.0
+  description: 小山有话说后端接口。浏览器登录使用 HttpOnly 会话 Cookie；Cookie 认证的写请求还必须携带 X-CSRF-Token。成功响应不额外包裹 data。
+  license:
+    name: Proprietary
+servers:
+  - url: https://{host}/api/v1
+    description: 部署环境 API 地址；本地调试可使用 http://localhost:8080/api/v1
+    variables:
+      host:
+        default: api.hilltalk.local
+security: []
+tags:
+  - name: System
+    description: 健康检查与系统状态
+  - name: Auth
+    description: 登录、会话与密码
+  - name: Forum
+    description: 校园论坛帖子与评论
+  - name: Reviews
+    description: 课程、菜品评价对象与评价
+  - name: News
+    description: 校内资讯
+  - name: Ranking
+    description: 排行榜
+  - name: User
+    description: 个人资料与隐私设置
+  - name: Upload
+    description: 图片上传
+  - name: Moderation
+    description: 举报、内容审核与后台管理
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: API 健康检查
+      operationId: health
+      responses:
+        '200':
+          description: 服务正常
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: hilltalk-api }
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: 注册账号（正式环境默认关闭）
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201': { $ref: '#/components/responses/AuthSuccess' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: 登录
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/AuthSuccess' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: 注销当前会话
+      operationId: logout
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      responses:
+        '204': { description: 已注销 }
+  /auth/logout-all:
+    post:
+      tags: [Auth]
+      summary: 注销该用户的全部会话
+      operationId: logoutAll
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      responses:
+        '204': { description: 全部会话已注销 }
+  /auth/change-password:
+    post:
+      tags: [Auth]
+      summary: 修改密码并注销全部会话
+      operationId: changePassword
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, format: password }
+                newPassword: { type: string, format: password, minLength: 12, maxLength: 128 }
+      responses:
+        '204': { description: 密码已修改 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /posts:
+    get:
+      tags: [Forum]
+      summary: 帖子列表与搜索
+      operationId: listPosts
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: query, in: query, schema: { type: string }, description: 标题、正文或标签关键词 }
+        - { name: channel, in: query, schema: { type: string, enum: [全部, 官方通知, 校园生活, 学习互助, 失物招领] } }
+      responses:
+        '200':
+          description: 与前端 forumPosts 兼容的顶层数组
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Post' } }
+    post:
+      tags: [Forum]
+      summary: 发布帖子
+      operationId: createPost
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePost' }
+      responses:
+        '201':
+          description: 已发布
+          content: { application/json: { schema: { $ref: '#/components/schemas/Post' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /posts/{id}:
+    get:
+      tags: [Forum]
+      summary: 帖子详情
+      operationId: getPost
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: 帖子, content: { application/json: { schema: { $ref: '#/components/schemas/Post' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /posts/{id}/like:
+    post:
+      tags: [Forum]
+      summary: 切换点赞状态
+      operationId: togglePostLike
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/CSRF' }]
+      responses:
+        '200':
+          description: 最新点赞状态
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, likes, liked]
+                properties:
+                  id: { type: integer, format: int64 }
+                  likes: { type: integer }
+                  liked: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /posts/{id}/comments:
+    get:
+      tags: [Forum]
+      summary: 评论列表
+      operationId: listComments
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: 评论数组, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Comment' } } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Forum]
+      summary: 发布评论
+      operationId: createComment
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string, minLength: 2, maxLength: 500 }
+      responses:
+        '201': { description: 评论, content: { application/json: { schema: { $ref: '#/components/schemas/Comment' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /content:
+    post:
+      tags: [Forum, Reviews]
+      summary: 前端 submitContent 兼容入口
+      description: type=post 时发布帖子；type=nominate 时提交评价对象提名。
+      operationId: submitContent
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubmitContent' }
+      responses:
+        '201':
+          description: 保留 id、type、title、content 字段
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, type, title, content]
+                properties:
+                  id: { type: integer, format: int64 }
+                  type: { type: string, enum: [post, nominate] }
+                  objectType: { type: string, enum: [course, food] }
+                  title: { type: string }
+                  content: { type: string }
+                  status: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /review-objects:
+    get:
+      tags: [Reviews]
+      summary: 评价对象列表
+      operationId: listReviewObjects
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: type, in: query, schema: { type: string, enum: [course, food] } }
+        - { name: query, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: 与前端 reviewObjects[type] 兼容的数组
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ReviewObject' } } } }
+  /review-objects/{id}:
+    get:
+      tags: [Reviews]
+      summary: 评价对象详情
+      operationId: getReviewObject
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: 评价对象, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewObject' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /review-objects/{id}/reviews:
+    post:
+      tags: [Reviews]
+      summary: 提交评价
+      operationId: createReview
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateReview' }
+      responses:
+        '201': { description: 已进入人工审核队列, content: { application/json: { schema: { $ref: '#/components/schemas/Review' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /nominations:
+    post:
+      tags: [Reviews]
+      summary: 提名课程或菜品
+      operationId: nominateReviewObject
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NominationRequest' }
+      responses:
+        '202': { description: 已进入审核队列, content: { application/json: { schema: { $ref: '#/components/schemas/Nomination' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /news:
+    get:
+      tags: [News]
+      summary: 校内资讯列表
+      operationId: listNews
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: type, in: query, schema: { type: string, enum: [全部, 教务, 学术, 活动, 后勤, 就业] } }
+        - { name: query, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: 与前端 newsItems 兼容的数组
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/News' } } } }
+  /news/{id}:
+    get:
+      tags: [News]
+      summary: 资讯详情
+      operationId: getNews
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: 资讯, content: { application/json: { schema: { $ref: '#/components/schemas/News' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /rankings:
+    get:
+      tags: [Ranking]
+      summary: 校园荣誉榜
+      operationId: rankings
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: type, in: query, schema: { type: string, enum: [critic, foodie], default: critic } }
+        - { name: period, in: query, schema: { type: string, enum: [semester, all], default: semester } }
+      responses:
+        '200':
+          description: 每项依次为昵称、学院、有效评价数、质量指数，保持现有页面四元数组结构
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: array
+                  minItems: 4
+                  maxItems: 4
+                  items: { oneOf: [{ type: string }, { type: integer }] }
+              example: [[知新楼观察员, 计算机学院, 186, 92]]
+  /users/me:
+    get:
+      tags: [User]
+      summary: 当前用户资料
+      operationId: getMe
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        '200': { description: 与 Pinia user state 兼容, content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [User]
+      summary: 更新当前用户资料
+      operationId: updateMe
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfilePatch' }
+      responses:
+        '200': { description: 更新后的完整资料, content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /users/me/privacy:
+    patch:
+      tags: [User]
+      summary: 更新隐私展示设置
+      operationId: updatePrivacy
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/Privacy' } } }
+      responses:
+        '200': { description: 最新隐私设置, content: { application/json: { schema: { $ref: '#/components/schemas/Privacy' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /uploads/presign:
+    post:
+      tags: [Upload]
+      summary: 获取对象存储直传票据
+      description: 仅返回签名信息，文件内容不进入 MySQL。未配置 OSS 时返回 503。
+      operationId: presignUpload
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, filename]
+              properties:
+                kind: { type: string, enum: [post, review, avatar] }
+                filename: { type: string, example: campus.jpg, description: 仅支持 jpg、jpeg、png、webp、gif }
+      responses:
+        '200':
+          description: 15 分钟有效的上传票据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadTicket' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: OSS 尚未配置
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /uploads/image:
+    post:
+      tags: [Upload]
+      summary: 安全上传图片
+      description: 服务端验证真实图片、限制像素与体积并重新编码去除元数据。正式环境使用此接口。
+      operationId: uploadImage
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [kind, file]
+              properties:
+                kind: { type: string, enum: [post, review, avatar] }
+                file: { type: string, format: binary, description: JPEG/PNG/GIF；帖子和评价最大 8MB，头像最大 2MB }
+      responses:
+        '201': { description: 上传成功, content: { application/json: { schema: { $ref: '#/components/schemas/UploadResult' } } } }
+        '413': { description: 文件过大, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /reports:
+    post:
+      tags: [Moderation]
+      summary: 举报内容或用户
+      operationId: createReport
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ReportRequest' } } }
+      responses:
+        '201': { description: 举报已受理, content: { application/json: { schema: { $ref: '#/components/schemas/Report' } } } }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /admin/reports:
+    get:
+      tags: [Moderation]
+      summary: 举报队列
+      operationId: adminReports
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, resolved, dismissed], default: pending } }
+      responses:
+        '200': { description: 举报列表, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Report' } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/reviews:
+    get:
+      tags: [Moderation]
+      summary: 待审核评价
+      operationId: adminReviews
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        '200': { description: 待审核评价, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Review' } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/nominations:
+    get:
+      tags: [Moderation]
+      summary: 待审核评价对象提名
+      operationId: adminNominations
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        '200': { description: 待审核提名, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Nomination' } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/actions:
+    get:
+      tags: [Moderation]
+      summary: 管理操作审计日志
+      operationId: adminActions
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        '200': { description: 审计日志, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ModerationAction' } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/reviews/{id}:
+    patch:
+      tags: [Moderation]
+      summary: 审核评价
+      operationId: moderateReview
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/CSRF' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StatusDecision' } } } }
+      responses: { '204': { description: 已处理 }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /admin/nominations/{id}:
+    patch:
+      tags: [Moderation]
+      summary: 审核提名
+      operationId: moderateNomination
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/CSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/StatusDecision' }
+                - { type: object, properties: { mergedObjectId: { type: integer, format: int64, nullable: true } } }
+      responses: { '204': { description: 已处理 }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /admin/reports/{id}:
+    patch:
+      tags: [Moderation]
+      summary: 处理举报
+      operationId: moderateReport
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/CSRF' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/StatusDecision' } } } }
+      responses: { '204': { description: 已处理 }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /admin/{target}/{id}:
+    patch:
+      tags: [Moderation]
+      summary: 折叠、删除内容或禁言、封禁用户
+      operationId: moderateTarget
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - { name: target, in: path, required: true, schema: { type: string, enum: [post, comment, user] } }
+        - { $ref: '#/components/parameters/Id' }
+        - { $ref: '#/components/parameters/CSRF' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, description: post/comment 使用 folded、deleted；user 使用 active、muted、banned }
+                reason: { type: string, maxLength: 255 }
+      responses: { '204': { description: 已处理 }, '403': { $ref: '#/components/responses/Forbidden' } }
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-hilltalk_session
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque-session-token
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+    CSRF:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      description: Cookie 认证的非安全方法必填，值与 hilltalk_csrf Cookie 相同；Bearer 认证可省略。
+      schema: { type: string, minLength: 32 }
+  responses:
+    AuthSuccess:
+      description: 会话创建成功
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AuthResponse' }
+    Unauthorized:
+      description: 未认证或凭据错误
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Forbidden:
+      description: 权限不足或 CSRF 校验失败
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: 资源不存在
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: 用户名等唯一资源冲突
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ValidationError:
+      description: 字段校验失败或内容安全检查未通过
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: VALIDATION_ERROR }
+        message: { type: string }
+        details: { type: object, nullable: true, additionalProperties: true }
+    RegisterRequest:
+      type: object
+      required: [username, password, nickname]
+      properties:
+        username: { type: string, minLength: 3, maxLength: 32 }
+        password: { type: string, minLength: 12, maxLength: 128, format: password }
+        nickname: { type: string, minLength: 1, maxLength: 24 }
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string, format: password }
+    AuthResponse:
+      type: object
+      required: [user, expiresIn]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        expiresIn: { type: integer, description: 秒 }
+    User:
+      type: object
+      required: [id, username, nickname, avatar, college, major, grade, bio, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        username: { type: string }
+        nickname: { type: string }
+        avatar: { type: string }
+        college: { type: string }
+        major: { type: string }
+        grade: { type: string }
+        bio: { type: string }
+        role: { type: string, enum: [user, moderator, admin] }
+        createdAt: { type: string, format: date-time }
+    Post:
+      type: object
+      required: [id, channel, title, excerpt, author, time, tags, likes, comments, liked]
+      properties:
+        id: { type: integer, format: int64 }
+        official: { type: boolean }
+        demo: { type: boolean, description: 冷启动演示数据标记 }
+        channel: { type: string, enum: [官方通知, 校园生活, 学习互助, 失物招领] }
+        title: { type: string }
+        excerpt: { type: string }
+        content: { type: string }
+        author: { type: string }
+        time: { type: string, example: 36分钟前 }
+        tags: { type: array, items: { type: string } }
+        likes: { type: integer, minimum: 0 }
+        comments: { type: integer, minimum: 0 }
+        liked: { type: boolean }
+        image: { type: string }
+        createdAt: { type: string, format: date-time }
+    CreatePost:
+      type: object
+      required: [title, content]
+      properties:
+        channel: { type: string, enum: [校园生活, 学习互助, 失物招领], default: 校园生活 }
+        title: { type: string, minLength: 4, maxLength: 50 }
+        content: { type: string, minLength: 10, maxLength: 800 }
+        tags: { type: array, maxItems: 8, items: { type: string, maxLength: 12 } }
+        image: { type: string }
+    SubmitContent:
+      type: object
+      required: [type, title, content]
+      properties:
+        type: { type: string, enum: [post, nominate] }
+        objectType: { type: string, enum: [course, food], default: course }
+        channel: { type: string }
+        title: { type: string, minLength: 4, maxLength: 50 }
+        content: { type: string, minLength: 10, maxLength: 800 }
+        tags:
+          oneOf:
+            - { type: string, description: 空格分隔，兼容发布弹窗 }
+            - { type: array, items: { type: string } }
+        image: { type: string }
+    Comment:
+      type: object
+      required: [id, postId, author, content, likes, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        postId: { type: integer, format: int64 }
+        author: { type: string }
+        content: { type: string }
+        likes: { type: integer }
+        createdAt: { type: string, format: date-time }
+    ReviewObject:
+      type: object
+      required: [id, name, sub, score, count, badges, metrics]
+      properties:
+        id: { type: integer, format: int64 }
+        type: { type: string, enum: [course, food] }
+        name: { type: string }
+        sub: { type: string }
+        score: { type: number, format: float, minimum: 0, maximum: 5 }
+        count: { type: integer, minimum: 0 }
+        badges: { type: array, items: { type: string } }
+        metrics:
+          type: object
+          additionalProperties: { type: number, format: float, minimum: 0, maximum: 5 }
+          example: { 课程收获: 4.9, 给分体验: 4.7, 作业适量: 4.5 }
+        demo: { type: boolean, description: 冷启动演示数据标记 }
+    CreateReview:
+      type: object
+      required: [score, content]
+      properties:
+        score: { type: number, format: float, minimum: 1, maximum: 5 }
+        metrics:
+          type: object
+          additionalProperties: { type: number, format: float, minimum: 1, maximum: 5 }
+        content: { type: string, minLength: 15, maxLength: 500 }
+        images: { type: array, maxItems: 9, items: { type: string } }
+    Review:
+      allOf:
+        - { $ref: '#/components/schemas/CreateReview' }
+        - type: object
+          required: [id, objectId, author, likes, valid, status, createdAt]
+          properties:
+            id: { type: integer, format: int64 }
+            objectId: { type: integer, format: int64 }
+            author: { type: string }
+            likes: { type: integer }
+            valid: { type: boolean }
+            status: { type: string, enum: [pending, approved, rejected, folded, deleted] }
+            semester: { type: string, example: 2026-2027-1 }
+            createdAt: { type: string, format: date-time }
+    NominationRequest:
+      type: object
+      required: [type, title, content]
+      properties:
+        type: { type: string, enum: [course, food] }
+        title: { type: string, minLength: 2, maxLength: 50 }
+        content: { type: string, minLength: 10, maxLength: 800 }
+    Nomination:
+      allOf:
+        - { $ref: '#/components/schemas/NominationRequest' }
+        - type: object
+          required: [id, status, createdAt]
+          properties:
+            id: { type: integer, format: int64 }
+            status: { type: string, enum: [pending, approved, rejected, duplicate] }
+            createdAt: { type: string, format: date-time }
+    News:
+      type: object
+      required: [id, type, title, source, date, summary]
+      properties:
+        id: { type: integer, format: int64 }
+        type: { type: string }
+        title: { type: string }
+        source: { type: string }
+        date: { type: string, pattern: '^\d{2}-\d{2}$', example: 07-17 }
+        hot: { type: boolean }
+        summary: { type: string }
+        url: { type: string, format: uri }
+        demo: { type: boolean, description: 冷启动演示数据标记 }
+        createdAt: { type: string, format: date-time }
+    Profile:
+      type: object
+      required: [nickname, avatar, college, major, grade, bio]
+      properties:
+        nickname: { type: string }
+        avatar: { type: string }
+        college: { type: string }
+        major: { type: string }
+        grade: { type: string }
+        bio: { type: string }
+    ProfilePatch:
+      type: object
+      minProperties: 1
+      properties:
+        nickname: { type: string, minLength: 1, maxLength: 24 }
+        avatar: { type: string }
+        college: { type: string }
+        major: { type: string }
+        grade: { type: string }
+        bio: { type: string, maxLength: 160 }
+    Privacy:
+      type: object
+      required: [college, major, grade]
+      properties:
+        college: { type: boolean }
+        major: { type: boolean }
+        grade: { type: boolean }
+    UserStats:
+      type: object
+      required: [posts, reviews, likes, following]
+      properties:
+        posts: { type: integer }
+        reviews: { type: integer }
+        likes: { type: integer }
+        following: { type: integer }
+    Me:
+      type: object
+      required: [profile, privacy, stats, notifications, role]
+      properties:
+        profile: { $ref: '#/components/schemas/Profile' }
+        privacy: { $ref: '#/components/schemas/Privacy' }
+        stats: { $ref: '#/components/schemas/UserStats' }
+        notifications: { type: integer }
+        role: { type: string, enum: [user, moderator, admin] }
+    UploadTicket:
+      type: object
+      required: [method, uploadUrl, publicUrl, objectKey, headers, expiresAt]
+      properties:
+        method: { type: string, enum: [PUT] }
+        uploadUrl: { type: string, format: uri }
+        publicUrl: { type: string, format: uri }
+        objectKey: { type: string }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+          example: { Content-Type: image/jpeg }
+        expiresAt: { type: string, format: date-time }
+    UploadResult:
+      type: object
+      required: [publicUrl, objectKey, contentType, size]
+      properties:
+        publicUrl: { type: string, format: uri }
+        objectKey: { type: string }
+        contentType: { type: string, enum: [image/jpeg, image/png] }
+        size: { type: integer, format: int64 }
+    ReportRequest:
+      type: object
+      required: [targetType, targetId, reason]
+      properties:
+        targetType: { type: string, enum: [post, comment, review, user] }
+        targetId: { type: integer, format: int64, minimum: 1 }
+        reason: { type: string, minLength: 2, maxLength: 100 }
+        details: { type: string, maxLength: 500 }
+    Report:
+      allOf:
+        - { $ref: '#/components/schemas/ReportRequest' }
+        - type: object
+          required: [id, reporterId, reporter, status, createdAt]
+          properties:
+            id: { type: integer, format: int64 }
+            reporterId: { type: integer, format: int64 }
+            reporter: { type: string }
+            status: { type: string, enum: [pending, resolved, dismissed] }
+            handledBy: { type: integer, format: int64, nullable: true }
+            createdAt: { type: string, format: date-time }
+    StatusDecision:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, description: 目标资源允许的 approved/rejected/resolved/dismissed/duplicate 状态 }
+        reason: { type: string, maxLength: 255 }
+    ModerationAction:
+      type: object
+      required: [id, adminId, targetType, targetId, action, reason, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        adminId: { type: integer, format: int64 }
+        targetType: { type: string, enum: [post, comment, review, nomination, report, user, setting] }
+        targetId: { type: integer, format: int64 }
+        action: { type: string }
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }

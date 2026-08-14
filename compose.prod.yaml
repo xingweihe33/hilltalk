@@ -1,0 +1,143 @@
+name: hilltalk-prod
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+      MYSQL_DATABASE: hilltalk
+      MYSQL_USER: hilltalk
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
+      TZ: Asia/Shanghai
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    secrets: [mysql_root_password, mysql_password]
+    volumes: [mysql_data:/var/lib/mysql]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot --password=$$(cat /run/secrets/mysql_root_password) --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+  redis:
+    image: redis:8.4-alpine
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["exec redis-server --appendonly yes --requirepass \"$$(cat /run/secrets/redis_password)\""]
+    secrets: [redis_password]
+    volumes: [redis_data:/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$(cat /run/secrets/redis_password)\" ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-hilltalk}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-00000000}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_CORS_ALLOWED_ORIGINS: https://${HILLTALK_DOMAIN:?HILLTALK_DOMAIN is required}
+    command: ["/data"]
+    volumes: [rustfs_data:/data]
+    networks: [app]
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+  migrate:
+    build: { context: ./backend, dockerfile: Dockerfile }
+    entrypoint: ["/app/migrate"]
+    restart: "no"
+    environment:
+      HILLTALK_MYSQL_DSN_FILE: /run/secrets/mysql_dsn
+      HILLTALK_MIGRATIONS_DIR: /app/migrations
+    secrets: [mysql_dsn]
+    networks: [data]
+    depends_on:
+      mysql: { condition: service_healthy }
+
+  backend:
+    build: { context: ./backend, dockerfile: Dockerfile }
+    restart: unless-stopped
+    environment:
+      HILLTALK_ADDR: :8080
+      HILLTALK_MODE: release
+      HILLTALK_MYSQL_DSN_FILE: /run/secrets/mysql_dsn
+      HILLTALK_REDIS_ADDR: redis:6379
+      HILLTALK_REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      HILLTALK_REDIS_DB: "0"
+      HILLTALK_S3_ENDPOINT: http://rustfs:9000
+      HILLTALK_S3_PUBLIC_ENDPOINT: https://${HILLTALK_DOMAIN:?HILLTALK_DOMAIN is required}
+      HILLTALK_S3_REGION: ${S3_REGION:-us-east-1}
+      HILLTALK_S3_BUCKET: ${S3_BUCKET:-hilltalk}
+      HILLTALK_S3_ACCESS_KEY_FILE: /run/secrets/s3_access_key
+      HILLTALK_S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
+      HILLTALK_S3_USE_PATH_STYLE: "true"
+      HILLTALK_S3_MANAGE_BUCKET: "true"
+      HILLTALK_ALLOWED_ORIGINS: https://${HILLTALK_DOMAIN:?HILLTALK_DOMAIN is required}
+      HILLTALK_COOKIE_SECURE: "true"
+      HILLTALK_ALLOW_REGISTRATION: "false"
+      HILLTALK_REQUIRE_AUTH_READS: "true"
+      HILLTALK_ALLOW_PRESIGNED_UPLOADS: "false"
+      HILLTALK_RUN_MIGRATIONS: "false"
+      HILLTALK_TRUSTED_PROXIES: 172.30.0.0/24
+      HILLTALK_MAX_BODY_BYTES: "10485760"
+      HILLTALK_CURRENT_SEMESTER: ${CURRENT_SEMESTER:?CURRENT_SEMESTER is required}
+      HILLTALK_SENSITIVE_WORDS: ${SENSITIVE_WORDS:-}
+    secrets: [mysql_dsn, redis_password, s3_access_key, s3_secret_key]
+    networks: [app, data]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rustfs: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+  frontend:
+    build: { context: ./frontend, dockerfile: Dockerfile }
+    restart: unless-stopped
+    environment:
+      HILLTALK_DOMAIN: ${HILLTALK_DOMAIN:?HILLTALK_DOMAIN is required}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      - /etc/nginx/ssl:/etc/nginx/ssl:ro
+    networks:
+      app:
+        ipv4_address: 172.30.0.10
+    depends_on:
+      backend: { condition: service_healthy }
+      rustfs: { condition: service_started }
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+secrets:
+  mysql_root_password: { file: ./secrets/mysql_root_password }
+  mysql_password: { file: ./secrets/mysql_password }
+  mysql_dsn: { file: ./secrets/mysql_dsn }
+  redis_password: { file: ./secrets/redis_password }
+  s3_access_key: { file: ./secrets/s3_access_key }
+  s3_secret_key: { file: ./secrets/s3_secret_key }
+
+volumes:
+  mysql_data:
+  redis_data:
+  rustfs_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  app:
+    ipam: { config: [{ subnet: 172.30.0.0/24 }] }
+  data:
+    internal: true

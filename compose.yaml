@@ -1,0 +1,97 @@
+name: hilltalk-local
+
+services:
+  mysql:
+    image: mysql:8.4@sha256:c592c15aaf4a1961e15d82eb31ea5987dda862d1c4b1e93424438c0e91dc1f8d
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-00000000}
+      MYSQL_DATABASE: hilltalk
+      MYSQL_USER: hilltalk
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-00000000}
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:3306:3306"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:8.4-alpine@sha256:43092204f39bfd5500a4ee6d9a73105ba42157a6af8a80e6a51357400a46984b
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-00000000}
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$${REDIS_PASSWORD}\""]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  rustfs:
+    image: rustfs/rustfs:latest@sha256:60f4f2f41ce95216f8cac676e69f9d90c0bfec458a3bc7fd7fb9b7c2452ac57a
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-hilltalk}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-00000000}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - rustfs_data:/data
+    command: ["/data"]
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      HILLTALK_ADDR: ":8080"
+      HILLTALK_MODE: release
+      HILLTALK_MYSQL_DSN: "hilltalk:${MYSQL_PASSWORD:-00000000}@tcp(mysql:3306)/hilltalk?charset=utf8mb4&parseTime=true&loc=Asia%2FShanghai&multiStatements=true"
+      HILLTALK_REDIS_ADDR: "redis:6379"
+      HILLTALK_REDIS_PASSWORD: ${REDIS_PASSWORD:-00000000}
+      HILLTALK_REDIS_DB: "0"
+      HILLTALK_S3_ENDPOINT: "http://rustfs:9000"
+      HILLTALK_S3_PUBLIC_ENDPOINT: "http://127.0.0.1:9000"
+      HILLTALK_S3_REGION: "us-east-1"
+      HILLTALK_S3_BUCKET: "hilltalk"
+      HILLTALK_S3_ACCESS_KEY: ${S3_ACCESS_KEY:-hilltalk}
+      HILLTALK_S3_SECRET_KEY: ${S3_SECRET_KEY:-00000000}
+      HILLTALK_S3_USE_PATH_STYLE: "true"
+      HILLTALK_MIGRATIONS_DIR: /app/migrations
+      HILLTALK_ALLOWED_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  mysql_data:
+  redis_data:
+  rustfs_data:
