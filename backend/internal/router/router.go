@@ -20,6 +20,7 @@ func New(cfg config.Config, data repository.DataStore, sessions repository.Sessi
 	engine.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	api := engine.Group("/api/v1")
 	api.GET("/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "hilltalk-api"}) })
+	api.GET("/system/info", h.SystemInfo)
 	auth := api.Group("/auth")
 	auth.POST("/register", h.Register)
 	auth.POST("/login", h.Login)
