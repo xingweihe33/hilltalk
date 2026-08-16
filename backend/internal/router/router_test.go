@@ -13,9 +13,34 @@ import (
 )
 
 func testRouter() http.Handler {
-	cfg := config.Config{Mode: "test", SessionTTL: time.Hour, RateLimitPerMin: 1000, AllowRegistration: true, MaxBodyBytes: 1048576}
+	cfg := config.Config{Mode: "test", SessionTTL: time.Hour, RateLimitPerMin: 1000, AllowRegistration: true, MaxBodyBytes: 1048576, CurrentSemester: "2026-2027-1"}
 	store := memory.New()
 	return router.New(cfg, store, store, nil, nil)
+}
+
+func TestSystemInfoIsPublic(t *testing.T) {
+	h := testRouter()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/system/info", nil)
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("system info returned %d: %s", response.Code, response.Body.String())
+	}
+	var info map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]string{
+		"service":         "hilltalk-api",
+		"version":         "1.1.0",
+		"mode":            "test",
+		"currentSemester": "2026-2027-1",
+	}
+	for key, value := range expected {
+		if info[key] != value {
+			t.Fatalf("system info %q = %v, want %q", key, info[key], value)
+		}
+	}
 }
 
 func TestFrontendCompatibleLists(t *testing.T) {

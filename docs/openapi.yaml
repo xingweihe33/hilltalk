@@ -48,6 +48,24 @@ paths:
                 properties:
                   status: { type: string, example: ok }
                   service: { type: string, example: hilltalk-api }
+  /system/info:
+    get:
+      tags: [System]
+      summary: 服务基础信息
+      operationId: systemInfo
+      responses:
+        '200':
+          description: 当前后端服务的基础运行信息
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, version, mode, currentSemester]
+                properties:
+                  service: { type: string, example: hilltalk-api }
+                  version: { type: string, example: 1.1.0 }
+                  mode: { type: string, example: release }
+                  currentSemester: { type: string, example: 2026-2027-1 }
   /auth/register:
     post:
       tags: [Auth]
